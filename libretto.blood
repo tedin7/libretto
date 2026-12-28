@@ -1,0 +1,626 @@
+/// Pure-Blood EPUB 2.0 and EPUB 3.0 builder, inspector, and Markdown-to-EPUB converter.
+///
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero FFI.
+namespace libretto;
+
+/// Target EPUB specification version.
+@derive(std.Eq, std.Show, Copy)
+pub enum Version {
+    V2
+    V3
+}
+
+/// Errors returned while building or validating an EPUB archive.
+@derive(std.Eq, std.Show)
+pub enum Error {
+    EmptyTitle
+    NoChapters
+    DuplicatePath(str)
+    InvalidArchive(str)
+    ZipFailed(str)
+}
+
+/// Dublin Core and package metadata for a book.
+pub struct Metadata {
+    pub identifier: str
+    pub title: str
+    pub creator: str
+    pub subject: str
+    pub publisher: str
+    pub language: str
+    pub modified: str
+}
+
+/// One XHTML chapter included in the manifest and reading spine.
+pub struct Chapter {
+    pub id: str
+    pub href: str
+    pub title: str
+    pub xhtml: str
+    pub in_toc: bool
+}
+
+/// One entry in a nested navigation section (for multi-section digests or books).
+pub struct NavItem {
+    pub title: str
+    pub href: str
+}
+
+/// One top-level section in an EPUB 3 navigation document.
+pub struct NavSection {
+    pub title: str
+    pub href: str
+    pub children: Vec<NavItem>
+}
+
+/// Embedded binary or text asset (image, font, stylesheet, etc.) placed under `OEBPS/`.
+pub struct Asset {
+    pub id: str
+    pub href: str
+    pub media_type: str
+    pub data: Vec<u8>
+    pub properties: str
+    pub stored: bool
+}
+
+/// Summary returned by [[validate_epub]] after checking an EPUB archive.
+@derive(std.Eq, std.Show)
+pub struct ValidationReport {
+    pub entry_count: u64
+    pub mimetype_first: bool
+    pub has_container: bool
+    pub opf_path: str
+    pub has_opf: bool
+}
+
+/// Mutable builder for assembling an EPUB 2.0 or EPUB 3.0 container in memory.
+pub struct Book {
+    pub version: Version
+    pub meta: Metadata
+    pub stylesheet: Option<str>
+    pub chapters: Vec<Chapter>
+    pub nav_sections: Vec<NavSection>
+    pub assets: Vec<Asset>
+    pub cover_id: Option<str>
+    pub toc_title: str
+}
+
+/// Escape XML/XHTML special characters (`&`, `<`, `>`, `"`, `'`).
+pub fn xml_escape(input: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(input.len() + 16)
+    let i: u64 = 0
+    let n = input.len()
+    while i < n {
+        let b = input.byte(i)
+        if b == 38u8 {
+            out.push_str("&amp;")
+        } else if b == 60u8 {
+            out.push_str("&lt;")
+        } else if b == 62u8 {
+            out.push_str("&gt;")
+        } else if b == 34u8 {
+            out.push_str("&quot;")
+        } else if b == 39u8 {
+            out.push_str("&#x27;")
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+priv fn hex_nibble(v: u8) -> u8 {
+    if v < 10u8 { 48u8 + v } else { 87u8 + v }
+}
+
+/// Compute a deterministic RFC 4122 UUID v5 in the standard URL namespace (`6ba7b811-9dad-11d1-80b4-00c04fd430c8`).
+pub fn uuid5_url(name: str) -> str {
+    let ns: [u8; 16] = [
+        0x6bu8, 0xa7u8, 0xb8u8, 0x11u8,
+        0x9du8, 0xadu8, 0x11u8, 0xd1u8,
+        0x80u8, 0xb4u8, 0x00u8, 0xc0u8,
+        0x4fu8, 0xd4u8, 0x30u8, 0xc8u8,
+    ]
+    let buf = std.bytes.Bytes.with_capacity(16 + name.len())
+    buf.push_bytes(ns)
+    buf.push_str(name)
+    let digest = std.crypto.sha1(buf.view_of())
+    let bytes: [u8; 16] = [
+        digest[0], digest[1], digest[2], digest[3],
+        digest[4], digest[5],
+        (digest[6] & 0x0fu8) | 0x50u8,
+        digest[7],
+        (digest[8] & 0x3fu8) | 0x80u8,
+        digest[9], digest[10], digest[11],
+        digest[12], digest[13], digest[14], digest[15],
+    ]
+    let out = std.bytes.Bytes.with_capacity(36)
+    let i: u64 = 0
+    while i < 16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 {
+            out.push_byte(45u8)
+        }
+        let b = bytes[i]
+        out.push_byte(hex_nibble(b >> 4))
+        out.push_byte(hex_nibble(b & 0x0fu8))
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// Start a new EPUB 3.0 book with sensible defaults.
+pub fn Book.new(title: str) -> Book {
+    let uid = "urn:uuid:${uuid5_url(title)}"
+    Book {
+        version: .V3,
+        meta: Metadata {
+            identifier: uid,
+            title: title.clone(),
+            creator: "",
+            subject: "",
+            publisher: "",
+            language: "en",
+            modified: "",
+        },
+        stylesheet: .None,
+        chapters: [],
+        nav_sections: [],
+        assets: [],
+        cover_id: .None,
+        toc_title: "Contents",
+    }
+}
+
+/// Select EPUB 2.0 or EPUB 3.0 output.
+pub fn Book.set_version(mut b: Book, version: Version) {
+    b.version = version
+}
+
+/// Set the unique identifier (e.g. `urn:uuid:...`).
+pub fn Book.set_identifier(mut b: Book, identifier: str) {
+    b.meta.identifier = identifier.clone()
+}
+
+/// Set the identifier deterministically via RFC 4122 UUID v5 over `name`.
+pub fn Book.set_uuid5_identifier(mut b: Book, name: str) {
+    b.meta.identifier = "urn:uuid:${uuid5_url(name)}"
+}
+
+/// Set author / creator metadata.
+pub fn Book.set_creator(mut b: Book, creator: str) {
+    b.meta.creator = creator.clone()
+}
+
+/// Set subject metadata.
+pub fn Book.set_subject(mut b: Book, subject: str) {
+    b.meta.subject = subject.clone()
+}
+
+/// Set publisher metadata.
+pub fn Book.set_publisher(mut b: Book, publisher: str) {
+    b.meta.publisher = publisher.clone()
+}
+
+/// Set BCP-47 language code (e.g. `"it"`, `"en"`).
+pub fn Book.set_language(mut b: Book, language: str) {
+    b.meta.language = language.clone()
+}
+
+/// Set `dcterms:modified` timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn Book.set_modified(mut b: Book, modified: str) {
+    b.meta.modified = modified.clone()
+}
+
+/// Set the table-of-contents heading text.
+pub fn Book.set_toc_title(mut b: Book, toc_title: str) {
+    b.toc_title = toc_title.clone()
+}
+
+/// Attach a shared `OEBPS/style.css` stylesheet.
+pub fn Book.set_stylesheet(mut b: Book, css: str) {
+    b.stylesheet = .Some(css.clone())
+}
+
+/// Append a chapter to the spine (and default TOC if `in_toc` is true).
+pub fn Book.add_chapter(mut b: Book, move chapter: Chapter) {
+    b.chapters.push(move chapter)
+}
+
+/// Append a nested navigation section (overrides flat chapter list in EPUB 3 `nav.xhtml`).
+pub fn Book.add_nav_section(mut b: Book, move section: NavSection) {
+    b.nav_sections.push(move section)
+}
+
+/// Add an arbitrary embedded asset under `OEBPS/`.
+pub fn Book.add_asset(mut b: Book, move asset: Asset) {
+    b.assets.push(move asset)
+}
+
+/// Set a JPEG cover image at `OEBPS/images/cover.jpg` (stored uncompressed for fast e-reader access).
+pub fn Book.set_cover_jpeg(mut b: Book, move jpeg_bytes: Vec<u8>) {
+    b.cover_id = .Some("cover-img")
+    b.assets.push(Asset {
+        id: "cover-img",
+        href: "images/cover.jpg",
+        media_type: "image/jpeg",
+        data: move jpeg_bytes,
+        properties: "cover-image",
+        stored: true,
+    })
+}
+
+priv fn build_container_xml(opf_name: str) -> str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">\n  <rootfiles><rootfile full-path=\"OEBPS/${opf_name}\" media-type=\"application/oebps-package+xml\"/></rootfiles>\n</container>\n"
+}
+
+priv fn build_nav_xhtml(b: Book) -> str {
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\">\n<head><meta charset=\"UTF-8\"/><title>")
+    out.push_str(xml_escape(b.toc_title))
+    out.push_str("</title></head>\n<body>\n  <nav epub:type=\"toc\" id=\"toc\">\n    <h1>")
+    out.push_str(xml_escape(b.toc_title))
+    out.push_str("</h1>\n    <ol>")
+    if !b.nav_sections.is_empty() {
+        let i: u64 = 0
+        while i < b.nav_sections.len() {
+            let sec = b.nav_sections[i]
+            out.push_str("<li><a href=\"")
+            out.push_str(xml_escape(sec.href))
+            out.push_str("\">")
+            out.push_str(xml_escape(sec.title))
+            out.push_str("</a>")
+            if !sec.children.is_empty() {
+                out.push_str("<ol>")
+                let j: u64 = 0
+                while j < sec.children.len() {
+                    let child = sec.children[j]
+                    out.push_str("<li><a href=\"")
+                    out.push_str(xml_escape(child.href))
+                    out.push_str("\">")
+                    out.push_str(xml_escape(child.title))
+                    out.push_str("</a></li>")
+                    j += 1
+                }
+                out.push_str("</ol>")
+            }
+            out.push_str("</li>")
+            i += 1
+        }
+    } else {
+        let i: u64 = 0
+        while i < b.chapters.len() {
+            let ch = b.chapters[i]
+            if ch.in_toc {
+                out.push_str("<li><a href=\"")
+                out.push_str(xml_escape(ch.href))
+                out.push_str("\">")
+                out.push_str(xml_escape(ch.title))
+                out.push_str("</a></li>")
+            }
+            i += 1
+        }
+    }
+    out.push_str("</ol>\n  </nav>\n</body>\n</html>\n")
+    out.to_str() ?? ""
+}
+
+priv fn build_ncx(b: Book) -> str {
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\">\n  <head><meta name=\"dtb:uid\" content=\"")
+    out.push_str(xml_escape(b.meta.identifier))
+    out.push_str("\"/></head>\n  <docTitle><text>")
+    out.push_str(xml_escape(b.meta.title))
+    out.push_str("</text></docTitle>\n  <navMap>\n")
+    let order: u64 = 1
+    let i: u64 = 0
+    while i < b.chapters.len() {
+        let ch = b.chapters[i]
+        if ch.in_toc {
+            out.push_str("    <navPoint id=\"nav")
+            out.push_u64(order)
+            out.push_str("\" playOrder=\"")
+            out.push_u64(order)
+            out.push_str("\"><navLabel><text>")
+            out.push_str(xml_escape(ch.title))
+            out.push_str("</text></navLabel><content src=\"")
+            out.push_str(xml_escape(ch.href))
+            out.push_str("\"/></navPoint>\n")
+            order += 1
+        }
+        i += 1
+    }
+    out.push_str("  </navMap>\n</ncx>\n")
+    out.to_str() ?? ""
+}
+
+priv fn build_opf(b: Book) -> str {
+    let is_v3 = b.version == .V3
+    let ver_str = if is_v3 { "3.0" } else { "2.0" }
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"")
+    out.push_str(ver_str)
+    out.push_str("\" unique-identifier=\"uid\">\n  <metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n    <dc:identifier id=\"uid\">")
+    out.push_str(xml_escape(b.meta.identifier))
+    out.push_str("</dc:identifier>\n    <dc:title>")
+    out.push_str(xml_escape(b.meta.title))
+    out.push_str("</dc:title>\n")
+    if !b.meta.creator.is_empty() {
+        out.push_str("    <dc:creator>")
+        out.push_str(xml_escape(b.meta.creator))
+        out.push_str("</dc:creator>\n")
+    }
+    if !b.meta.subject.is_empty() {
+        out.push_str("    <dc:subject>")
+        out.push_str(xml_escape(b.meta.subject))
+        out.push_str("</dc:subject>\n")
+    }
+    if !b.meta.publisher.is_empty() {
+        out.push_str("    <dc:publisher>")
+        out.push_str(xml_escape(b.meta.publisher))
+        out.push_str("</dc:publisher>\n")
+    }
+    let lang = if b.meta.language.is_empty() { "en" } else { b.meta.language }
+    out.push_str("    <dc:language>")
+    out.push_str(xml_escape(lang))
+    out.push_str("</dc:language>\n")
+    if b.cover_id is .Some(cid) {
+        out.push_str("    <meta name=\"cover\" content=\"")
+        out.push_str(xml_escape(cid))
+        out.push_str("\"/>\n")
+    }
+    if is_v3 && !b.meta.modified.is_empty() {
+        out.push_str("    <meta property=\"dcterms:modified\">")
+        out.push_str(xml_escape(b.meta.modified))
+        out.push_str("</meta>\n")
+    }
+    out.push_str("  </metadata>\n  <manifest>\n")
+    if is_v3 {
+        out.push_str("    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n")
+    } else {
+        out.push_str("    <item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>\n")
+    }
+    if b.stylesheet is .Some(_) {
+        out.push_str("    <item id=\"style\" href=\"style.css\" media-type=\"text/css\"/>\n")
+    }
+    let i: u64 = 0
+    while i < b.chapters.len() {
+        let ch = b.chapters[i]
+        out.push_str("    <item id=\"")
+        out.push_str(xml_escape(ch.id))
+        out.push_str("\" href=\"")
+        out.push_str(xml_escape(ch.href))
+        out.push_str("\" media-type=\"application/xhtml+xml\"/>\n")
+        i += 1
+    }
+    let j: u64 = 0
+    while j < b.assets.len() {
+        let a = b.assets[j]
+        out.push_str("    <item id=\"")
+        out.push_str(xml_escape(a.id))
+        out.push_str("\" href=\"")
+        out.push_str(xml_escape(a.href))
+        out.push_str("\" media-type=\"")
+        out.push_str(xml_escape(a.media_type))
+        out.push_str("\"")
+        if is_v3 && !a.properties.is_empty() {
+            out.push_str(" properties=\"")
+            out.push_str(xml_escape(a.properties))
+            out.push_str("\"")
+        }
+        out.push_str("/>\n")
+        j += 1
+    }
+    if is_v3 {
+        out.push_str("  </manifest>\n  <spine>\n")
+    } else {
+        out.push_str("  </manifest>\n  <spine toc=\"ncx\">\n")
+    }
+    let k: u64 = 0
+    while k < b.chapters.len() {
+        let ch = b.chapters[k]
+        out.push_str("    <itemref idref=\"")
+        out.push_str(xml_escape(ch.id))
+        out.push_str("\"/>\n")
+        k += 1
+    }
+    out.push_str("  </spine>\n</package>\n")
+    out.to_str() ?? ""
+}
+
+priv fn put_checked(mut archive: zip.Archive, mut seen: Set<str>, path: str, data: [u8], method: zip.Method) fails { Error } {
+    if seen.contains(path) {
+        fail .DuplicatePath(path.clone())
+    }
+    seen.insert(path.clone())
+    try {
+        archive.put(path, data, method)?
+    } catch {
+        e => fail .ZipFailed("failed to write ${path}: ${e}")
+    }
+}
+
+/// Serialize this book into a spec-compliant EPUB ZIP archive in memory.
+pub fn Book.to_epub_bytes(b: Book) -> Vec<u8> fails { Error } {
+    if b.meta.title.trim().is_empty() {
+        fail .EmptyTitle
+    }
+    if b.chapters.is_empty() {
+        fail .NoChapters
+    }
+    let archive = zip.Archive.new()
+    let seen: Set<str> = Set.new()
+    let is_v3 = b.version == .V3
+    let opf_name = if is_v3 { "content.opf" } else { "package.opf" }
+
+    // Per EPUB OCF specification: `mimetype` MUST be the first entry, uncompressed.
+    put_checked(mut archive, mut seen, "mimetype", std.bytes.of_str("application/epub+zip").view_of(), .Stored)?
+    put_checked(mut archive, mut seen, "META-INF/container.xml", std.bytes.of_str(build_container_xml(opf_name)).view_of(), .Deflated)?
+    put_checked(mut archive, mut seen, "OEBPS/${opf_name}", std.bytes.of_str(build_opf(b)).view_of(), .Deflated)?
+
+    if is_v3 {
+        put_checked(mut archive, mut seen, "OEBPS/nav.xhtml", std.bytes.of_str(build_nav_xhtml(b)).view_of(), .Deflated)?
+    } else {
+        put_checked(mut archive, mut seen, "OEBPS/toc.ncx", std.bytes.of_str(build_ncx(b)).view_of(), .Deflated)?
+    }
+
+    if b.stylesheet is .Some(css) {
+        put_checked(mut archive, mut seen, "OEBPS/style.css", std.bytes.of_str(css).view_of(), .Deflated)?
+    }
+
+    let i: u64 = 0
+    while i < b.chapters.len() {
+        let ch = b.chapters[i]
+        put_checked(mut archive, mut seen, "OEBPS/${ch.href}", std.bytes.of_str(ch.xhtml).view_of(), .Deflated)?
+        i += 1
+    }
+
+    let j: u64 = 0
+    while j < b.assets.len() {
+        let a = b.assets[j]
+        let method = if a.stored { zip.Method.Stored } else { zip.Method.Deflated }
+        put_checked(mut archive, mut seen, "OEBPS/${a.href}", a.data.view_of(), method)?
+        j += 1
+    }
+
+    archive.to_bytes()
+}
+
+/// Inspect and validate the structural OCF invariants of an EPUB byte slice.
+pub fn validate_epub(data: [u8]) -> ValidationReport fails { Error } {
+    let archive = try {
+        zip.Archive.from_bytes(data)?
+    } catch {
+        e => fail .InvalidArchive("not a valid zip archive: ${e}")
+    }
+    let entries = archive.entries()
+    if entries.len() == 0 {
+        fail .InvalidArchive("empty zip archive")
+    }
+    let opts = zip.Options.default()
+    let mimetype_first = if archive.find("mimetype") is .Some(idx) {
+        if idx == 0 {
+            let mt_bytes = try {
+                archive.bytes_at(0, opts)?
+            } catch {
+                e => fail .InvalidArchive("could not read mimetype: ${e}")
+            }
+            let mt = std.text.from_utf8(mt_bytes) ?? ""
+            mt == "application/epub+zip"
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+
+    let has_container = archive.find("META-INF/container.xml").is_some()
+    let opf_path = ""
+    if has_container {
+        let c_bytes = try {
+            archive.bytes("META-INF/container.xml", opts)?
+        } catch {
+            e => fail .InvalidArchive("could not read container.xml: ${e}")
+        }
+        let c_str = std.text.from_utf8(c_bytes) ?? ""
+        let pos_r = try c_str.find("full-path=\"")
+        if pos_r is .Ok(pos) {
+            let start = pos + 11
+            let end_r = try c_str.find_from("\"", start)
+            if end_r is .Ok(end) {
+                opf_path = c_str[start..end].clone()
+            }
+        }
+    }
+    let has_opf = !opf_path.is_empty() && archive.find(opf_path).is_some()
+
+    ValidationReport {
+        entry_count: entries.len(),
+        mimetype_first: mimetype_first,
+        has_container: has_container,
+        opf_path: opf_path,
+        has_opf: has_opf,
+    }
+}
+
+priv fn heading_level(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && n < 6 && line.byte(n) == 35u8 {
+        n += 1
+    }
+    if n > 0 && n < line.len() && line.byte(n) == 32u8 {
+        n
+    } else {
+        0
+    }
+}
+
+/// Convert plain Markdown (headings, paragraphs, fenced code blocks) into a clean EPUB 2.0 archive.
+pub fn markdown_to_epub(markdown: str, title: str, language: str) -> Vec<u8> fails { Error } {
+    let blocks: Vec<str> = []
+    let para: Vec<str> = []
+    let in_code = false
+    let code_lines: Vec<str> = []
+
+    let lines = markdown.lines()
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i]
+        let trimmed = line.trim()
+        if trimmed.starts_with("```") {
+            if !para.is_empty() {
+                blocks.push("<p>${std.text.join(para, " ")}</p>")
+                para.clear()
+            }
+            if !in_code {
+                in_code = true
+                code_lines.clear()
+            } else {
+                blocks.push("<pre>${xml_escape(std.text.join(code_lines, "\n"))}</pre>")
+                code_lines.clear()
+                in_code = false
+            }
+        } else if in_code {
+            code_lines.push(line.clone())
+        } else if trimmed.is_empty() {
+            if !para.is_empty() {
+                blocks.push("<p>${std.text.join(para, " ")}</p>")
+                para.clear()
+            }
+        } else {
+            let h = heading_level(line)
+            if h > 0 {
+                if !para.is_empty() {
+                    blocks.push("<p>${std.text.join(para, " ")}</p>")
+                    para.clear()
+                }
+                let text = line[(h + 1)..line.len()].trim()
+                blocks.push("<h${h}>${xml_escape(text)}</h${h}>")
+            } else {
+                para.push(xml_escape(line))
+            }
+        }
+        i += 1
+    }
+    if !para.is_empty() {
+        blocks.push("<p>${std.text.join(para, " ")}</p>")
+    }
+    if in_code {
+        blocks.push("<pre>${xml_escape(std.text.join(code_lines, "\n"))}</pre>")
+    }
+
+    let body = std.text.join(blocks, "\n")
+    let doc = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>${xml_escape(title)}</title><style>body{font-family:serif}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:0.8em}h1,h2,h3{break-after:avoid}</style></head><body>${body}</body></html>"
+
+    let book = Book.new(title)
+    book.set_version(.V2)
+    book.set_language(language)
+    book.add_chapter(Chapter {
+        id: "content",
+        href: "content.xhtml",
+        title: title.clone(),
+        xhtml: doc,
+        in_toc: true,
+    })
+    book.to_epub_bytes()?
+}

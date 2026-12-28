@@ -1,0 +1,4 @@
+.blood/
+package.lock
+*.o
+*.a

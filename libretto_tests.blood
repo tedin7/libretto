@@ -1,0 +1,67 @@
+namespace libretto;
+
+test "uuid5 matches RFC 4122 URL namespace" {
+    let u = uuid5_url("miniflux-entry-v3-42")
+    assert(u.len() == 36)
+    assert(u.byte(14) == 53u8)
+    // Exact parity with Python: uuid.uuid5(uuid.NAMESPACE_URL, "miniflux-entry-v3-42")
+    assert(u == "ce5b6468-77ed-5aaa-9110-6eb3bea4b009")
+    assert(u != uuid5_url("miniflux-entry-v3-43"))
+}
+
+test "xml_escape escapes all five XML entities" {
+    let got = xml_escape("A & B <tag attr=\"x\" title='y'>")
+    assert(got == "A &amp; B &lt;tag attr=&quot;x&quot; title=&#x27;y&#x27;&gt;")
+}
+
+test "build and validate EPUB 3 with cover and nested TOC" {
+    let book = Book.new("Morning Edition")
+    book.set_uuid5_identifier("edition-2026-12-28")
+    book.set_creator("Newsroom")
+    book.set_subject("Digest")
+    book.set_publisher("Press")
+    book.set_language("it")
+    book.set_modified("2026-12-28T07:00:00Z")
+    book.set_toc_title("Sommario")
+    book.set_stylesheet("body { font-family: serif; }")
+    book.set_cover_jpeg([0xffu8, 0xd8u8, 0xffu8, 0xd9u8])
+    book.add_chapter(Chapter {
+        id: "ch001",
+        href: "ch_001.xhtml",
+        title: "Lead Story",
+        xhtml: "<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><body><h1>Lead</h1></body></html>",
+        in_toc: true,
+    })
+    book.add_nav_section(NavSection {
+        title: "Front Page",
+        href: "ch_001.xhtml",
+        children: [NavItem { title: "Lead Story", href: "ch_001.xhtml" }],
+    })
+
+    let bytes = book.to_epub_bytes()?
+    let rep = validate_epub(bytes.view_of())?
+    assert(rep.mimetype_first)
+    assert(rep.has_container)
+    assert(rep.opf_path == "OEBPS/content.opf")
+    assert(rep.has_opf)
+    assert(rep.entry_count == 7)
+}
+
+test "markdown_to_epub builds valid EPUB 2" {
+    let md = "# Hello World\n\nFirst paragraph.\n\n```blood\nlet x = 1\n```\n"
+    let bytes = markdown_to_epub(md, "Hello World", "it")?
+    let rep = validate_epub(bytes.view_of())?
+    assert(rep.mimetype_first)
+    assert(rep.opf_path == "OEBPS/package.opf")
+    assert(rep.has_opf)
+}
+
+test "empty title and missing chapters fail cleanly" {
+    let empty = Book.new("   ")
+    let r1 = try empty.to_epub_bytes()
+    assert(r1.is_err())
+
+    let nochap = Book.new("Valid Title")
+    let r2 = try nochap.to_epub_bytes()
+    assert(r2.is_err())
+}
