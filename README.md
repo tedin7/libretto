@@ -1,5 +1,7 @@
 # libretto
 
+[![BloodPkg](https://bloodpkg.org/badge/tedin7/libretto.svg)](https://bloodpkg.org/pkg/tedin7/libretto/)
+
 Pure-Blood EPUB 2.0 and EPUB 3.0 builder, inspector, and Markdown-to-EPUB converter.
 
 An independent project, not part of Blood. Built with AI assistance.
