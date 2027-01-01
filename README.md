@@ -2,6 +2,8 @@
 
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/libretto.svg)](https://bloodpkg.org/pkg/tedin7/libretto/)
 
+[![CI](https://github.com/tedin7/libretto/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/libretto/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+
 Pure-Blood EPUB 2.0 and EPUB 3.0 builder, inspector, and Markdown-to-EPUB converter.
 
 An independent project, not part of Blood. Built with AI assistance.

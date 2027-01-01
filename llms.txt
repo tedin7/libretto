@@ -1,0 +1,37 @@
+# libretto
+
+> Pure-Blood EPUB 2.0 and EPUB 3.0 builder, structural OCF validator, and Markdown-to-EPUB converter.
+
+## Install
+
+- `blood pkg add github:tedin7/libretto@v0.1.0`
+- Repository: https://github.com/tedin7/libretto
+- Package name: `libretto`
+- Capabilities: caps: [] (no grants, no unsafe, no FFI; depends only on Blood's official zip package)
+- Toolchain verified: Blood 0.0.28
+
+## What It Does
+
+- Zero-capability (`caps: []`) in-memory EPUB 2.0 and 3.0 generator over `pkg/zip`.
+- Compliant `mimetype` first-entry `zip.Method.Stored` (`application/epub+zip`), `META-INF/container.xml`, OPF, NCX/NAV, CSS, cover, and embedded assets.
+- Deterministic UUID v5 identifiers and built-in structural OCF validator.
+
+## Key API
+
+- `libretto.Book` — `new`, `set_creator`, `set_language`, `add_chapter`, `to_epub_bytes`.
+- `libretto.validate_epub` — built-in structural OCF validator.
+- `libretto.markdown_to_epub` — Markdown headings (`#`–`######`), paragraphs, and fenced code blocks to EPUB.
+- `libretto.uuid5_url` / `xml_escape` — deterministic RFC 4122 UUID v5 and XML escaping helpers.
+
+## Verification
+
+- `blood check --all-errors`, `blood lint`, `BLOOD_NO_VERDICT_CACHE=1 blood test`
+
+## Docs & Onboarding
+
+- [README](README.md): Overview, examples, and limits
+- [JOIN.md](JOIN.md): One-line coding-agent prompt and contributor quickstart
+- [docs/ROADMAP.md](docs/ROADMAP.md): Current capabilities and planned expansion
+- [CONTRIBUTING.md](CONTRIBUTING.md): Project layout, local checks, and PR checklist
+- [Issues](https://github.com/tedin7/libretto/issues): Scoped `good first issue` and `help wanted` tasks
+- [Discussions](https://github.com/tedin7/libretto/discussions): Design ideas and questions
