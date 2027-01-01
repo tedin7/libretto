@@ -1,12 +1,49 @@
-# libretto
+<p align="center">
+  <a href="https://tedin7.github.io/libretto/">
+    <img src="site/headline.png" alt="libretto — Fine Bookbinding &amp; EPUB Press" width="838">
+  </a>
+</p>
 
-[![BloodPkg](https://bloodpkg.org/badge/tedin7/libretto.svg)](https://bloodpkg.org/pkg/tedin7/libretto/)
+<p align="center">
+  <a href="https://github.com/tedin7/libretto/actions/workflows/ci.yml"><img src="https://github.com/tedin7/libretto/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://bloodpkg.org/pkg/tedin7/libretto/"><img src="https://bloodpkg.org/badge/tedin7/libretto.svg" alt="BloodPkg"></a>
+</p>
 
-[![CI](https://github.com/tedin7/libretto/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/libretto/actions/workflows/ci.yml) &nbsp; [Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+<p align="center">
+  <a href="https://tedin7.github.io/libretto/"><strong>Live EPUB Previewer</strong></a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="JOIN.md">Join with an agent</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="SECURITY.md">Security</a> ·
+  <a href="llms.txt">llms.txt</a>
+</p>
 
 Pure-Blood EPUB 2.0 and EPUB 3.0 builder, inspector, and Markdown-to-EPUB converter.
 
 An independent project, not part of Blood. Built with AI assistance.
+
+## Install
+
+```sh
+blood pkg add github:tedin7/libretto@v0.1.0
+```
+
+Agent skill:
+
+```sh
+npx skills add tedin7/libretto
+```
+
+## You need | You write
+
+| You need | You write |
+| --- | --- |
+| Start a new EPUB book | `let book = libretto.Book.new("My Book")` |
+| Choose EPUB 2.0 or 3.0 | `book.set_version(.Epub3)` / `.Epub2` |
+| Set author, language, publisher | `book.set_creator("Ada"); book.set_language("en"); book.set_publisher("Press")` |
+| Deterministic UUID v5 identifier | `book.set_uuid5_identifier("https://example.org/my-book")` |
+| Convert Markdown directly to EPUB | `libretto.markdown_to_epub(md, "Title", "en")?` |
+| Validate OCF archive structure | `libretto.validate_epub(epub_bytes)?` |
 
 ## Features
 
@@ -20,12 +57,6 @@ An independent project, not part of Blood. Built with AI assistance.
 
 - `caps`: `[]` (none required)
 - `grants`: none required
-
-## Installation
-
-```sh
-blood pkg add github:tedin7/libretto@v0.1.0
-```
 
 ## Quickstart
 
@@ -47,6 +78,14 @@ let epub_bytes = book.to_epub_bytes()?
 
 - In-memory builder and structural OCF validator; does not run full EPUBCheck XML schema validation or render/reflow EPUB pages.
 - `markdown_to_epub` supports headings (`#`–`######`), paragraphs, and fenced code blocks.
+
+## Help build it
+
+```text
+Clone https://github.com/tedin7/libretto and read JOIN.md, AGENTS.md, and docs/ROADMAP.md.
+Pick an open issue on GitHub, keep caps: [] and zero unsafe,
+verify with blood check && blood test && blood lint, and open a PR.
+```
 
 ## License
 
