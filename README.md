@@ -20,6 +20,15 @@
 
 Pure-Blood EPUB 2.0 and EPUB 3.0 builder, inspector, and Markdown-to-EPUB converter.
 
+<p align="center">
+  <a href="https://tedin7.github.io/libretto/">
+    <picture>
+      <source srcset="site/demo.webp" type="image/webp">
+      <img src="site/headline.png" width="800" alt="libretto live demo preview">
+    </picture>
+  </a>
+</p>
+
 An independent project, not part of Blood. Built with AI assistance.
 
 ## Install
