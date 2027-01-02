@@ -1,5 +1,6 @@
 Package {
     name: "libretto"
+    toolchain: "0.0.28"
     version: "0.1.0"
     caps: []
     deps: [
